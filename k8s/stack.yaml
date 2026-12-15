@@ -1,0 +1,107 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: coturn
+  labels:
+    app: coturn
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: coturn
+  template:
+    metadata:
+      labels:
+        app: coturn
+    spec:
+      hostNetwork: true
+      containers:
+        - name: coturn
+          image: coturn/coturn:4.6.2
+          args:
+            - "--listening-port=3478"
+            - "--min-port=49152"
+            - "--max-port=49252"
+            - "--realm=example.com"
+            - "--use-auth-secret"
+            - "--static-auth-secret=$(TURN_SECRET)"
+            - "--external-ip=YOUR_PUBLIC_IP"
+            - "--no-cli"
+            - "--no-multicast-peers"
+          env:
+            - name: TURN_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: signal-turn-secret
+                  key: secret
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 1000m
+              memory: 512Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: signal-turn
+  labels:
+    app: signal-turn
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: signal-turn
+  template:
+    metadata:
+      labels:
+        app: signal-turn
+    spec:
+      containers:
+        - name: signal-turn
+          image: ghcr.io/revdfdev/signal-turn:latest
+          args:
+            - "--bind"
+            - "0.0.0.0"
+            - "--port"
+            - "8080"
+          env:
+            - name: SIGNAL_STUN_URL
+              value: "stun:stun.example.com:3478"
+            - name: SIGNAL_TURN_URL
+              value: "turn:turn.example.com:3478?transport=udp"
+            - name: SIGNAL_TURN_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: signal-turn-secret
+                  key: secret
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 2
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: signal-turn
+spec:
+  selector:
+    app: signal-turn
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
