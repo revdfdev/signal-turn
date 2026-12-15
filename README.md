@@ -45,7 +45,55 @@ flowchart LR
 
 ## 60-Second Quick Start
 
-### Run Locally
+### Option 1: Prebuilt Binaries (`.deb`, `.exe`, `.tar.gz`)
+Download the latest release from [GitHub Releases](https://github.com/revdfdev/signal-turn/releases/latest):
+
+- **Debian / Ubuntu (`.deb`):**
+  ```sh
+  sudo dpkg -i signal-turn_*_amd64.deb
+  signal-turn --bind 0.0.0.0 --port 8080
+  ```
+- **Windows (`.exe`):**
+  Download `signal-turn-v*-x86_64-pc-windows-msvc.exe` (or `.zip`) and run:
+  ```powershell
+  .\signal-turn.exe --bind 0.0.0.0 --port 8080
+  ```
+- **Linux / macOS (`.tar.gz`):**
+  ```sh
+  tar -xzf signal-turn-*.tar.gz
+  ./signal-turn --bind 0.0.0.0 --port 8080
+  ```
+
+### Option 2: Docker & Docker Compose (`signal-turn` + `coturn`)
+Run the complete signaling + `coturn` stack with one command using [docker-compose.yml](docker-compose.yml):
+```sh
+export SIGNAL_TURN_SECRET="$(openssl rand -hex 32)"
+export PUBLIC_HOST="turn.example.com"
+export EXTERNAL_IP="YOUR_PUBLIC_IP"
+docker compose up -d
+```
+
+Or run the published container directly:
+```sh
+docker run -p 8080:8080 \
+  -e SIGNAL_STUN_URL=stun:stun.example.com:3478 \
+  -e SIGNAL_TURN_URL=turn:turn.example.com:3478?transport=udp \
+  -e SIGNAL_TURN_SECRET="replace-with-32-byte-secret" \
+  ghcr.io/revdfdev/signal-turn:latest
+```
+
+### Option 3: Kubernetes (`signal-turn` + `coturn`)
+1. Create your TURN shared secret:
+   ```sh
+   kubectl create secret generic signal-turn-secret \
+     --from-literal=secret="$(openssl rand -hex 32)"
+   ```
+2. Update `EXTERNAL_IP` and hostnames in [k8s/stack.yaml](k8s/stack.yaml), then apply:
+   ```sh
+   kubectl apply -f k8s/stack.yaml
+   ```
+
+### Option 4: Build from Source
 ```sh
 cargo run --release -- \
   --bind 0.0.0.0 \
@@ -56,27 +104,6 @@ cargo run --release -- \
 ```
 
 Optional: pass `--web-dir ./public` to serve your static WebRTC HTML/JS client from the same binary on `/`.
-
-### Docker
-```sh
-docker build -t signal-turn:latest .
-docker run -p 8080:8080 \
-  -e SIGNAL_STUN_URL=stun:stun.example.com:3478 \
-  -e SIGNAL_TURN_URL=turn:turn.example.com:3478?transport=udp \
-  -e SIGNAL_TURN_SECRET="replace-with-32-byte-secret" \
-  signal-turn:latest
-```
-
-### Kubernetes (`signal-turn` + `coturn`)
-1. Create your TURN shared secret:
-   ```sh
-   kubectl create secret generic signal-turn-secret \
-     --from-literal=secret="$(openssl rand -hex 32)"
-   ```
-2. Update `EXTERNAL_IP` and hostnames in [k8s/stack.yaml](k8s/stack.yaml), then apply:
-   ```sh
-   kubectl apply -f k8s/stack.yaml
-   ```
 
 ---
 

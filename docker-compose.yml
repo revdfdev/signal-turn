@@ -1,0 +1,26 @@
+services:
+  coturn:
+    image: coturn/coturn:4.6.2
+    network_mode: host
+    restart: unless-stopped
+    command:
+      - "--listening-port=3478"
+      - "--min-port=49152"
+      - "--max-port=49252"
+      - "--realm=${TURN_REALM:-example.com}"
+      - "--use-auth-secret"
+      - "--static-auth-secret=${SIGNAL_TURN_SECRET}"
+      - "--external-ip=${EXTERNAL_IP}"
+      - "--no-cli"
+      - "--no-multicast-peers"
+
+  signal-turn:
+    build: .
+    image: ghcr.io/revdfdev/signal-turn:latest
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      SIGNAL_STUN_URL: "stun:${PUBLIC_HOST:-localhost}:3478"
+      SIGNAL_TURN_URL: "turn:${PUBLIC_HOST:-localhost}:3478?transport=udp"
+      SIGNAL_TURN_SECRET: "${SIGNAL_TURN_SECRET}"

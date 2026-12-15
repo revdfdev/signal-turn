@@ -1,0 +1,115 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  build-binaries:
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            ext: ""
+            deb: true
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            ext: ".exe"
+            deb: false
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            ext: ""
+            deb: false
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Package archive (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp "target/${{ matrix.target }}/release/signal-turn" dist/
+          tar -czf "dist/signal-turn-${{ github.ref_name }}-${{ matrix.target }}.tar.gz" -C dist signal-turn
+          rm dist/signal-turn
+
+      - name: Package zip (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/signal-turn.exe" "dist/signal-turn-${{ github.ref_name }}-${{ matrix.target }}.exe"
+          Compress-Archive -Path "dist/signal-turn-${{ github.ref_name }}-${{ matrix.target }}.exe" -DestinationPath "dist/signal-turn-${{ github.ref_name }}-${{ matrix.target }}.zip"
+
+      - name: Package .deb (Linux x86_64)
+        if: matrix.deb == true
+        shell: bash
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          PKG="deb-pkg"
+          mkdir -p "$PKG/DEBIAN" "$PKG/usr/local/bin"
+          cp "target/${{ matrix.target }}/release/signal-turn" "$PKG/usr/local/bin/signal-turn"
+          chmod 755 "$PKG/usr/local/bin/signal-turn"
+          cat > "$PKG/DEBIAN/control" <<EOF
+          Package: signal-turn
+          Version: $VER
+          Section: net
+          Priority: optional
+          Architecture: amd64
+          Maintainer: Rehan Kodekar <mkodekar@zoho.com>
+          Description: Lightweight WebSocket WebRTC signaling server with ephemeral coturn TURN credentials
+          EOF
+          dpkg-deb --build "$PKG" "dist/signal-turn_${VER}_amd64.deb"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.target }}
+          path: dist/*
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/metadata-action@v5
+        id: meta
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=raw,value=latest
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          platforms: linux/amd64,linux/arm64
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+  publish-release:
+    needs: [build-binaries, docker]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: artifacts/*

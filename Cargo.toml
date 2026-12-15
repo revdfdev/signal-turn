@@ -5,6 +5,10 @@ edition = "2021"
 authors = ["Rehan Kodekar <mkodekar@zoho.com>"]
 license = "Apache-2.0"
 repository = "https://github.com/revdfdev/signal-turn"
+homepage = "https://github.com/revdfdev/signal-turn"
+readme = "README.md"
+keywords = ["webrtc", "signaling", "turn", "stun", "websocket"]
+categories = ["network-programming", "web-programming::websocket"]
 description = "Lightweight WebSocket WebRTC signaling server with ephemeral coturn TURN credentials"
 
 [dependencies]
