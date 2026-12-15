@@ -28,10 +28,6 @@ jobs:
             target: x86_64-pc-windows-msvc
             ext: ".exe"
             deb: false
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            ext: ""
-            deb: false
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
