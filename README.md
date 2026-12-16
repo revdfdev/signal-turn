@@ -3,7 +3,7 @@
 # signal-turn
 
 **Single-binary Rust WebSocket WebRTC signaling server + ephemeral `coturn` TURN credential issuer.**  
-*Early release (`v0.2`) — built for 1-to-1 WebRTC apps.*
+*Early release (`v0.2.1`) — native PQC TLS 1.3 (`X25519MLKEM768`), built for 1-to-1 WebRTC apps.*
 
 [![CI](https://github.com/revdfdev/signal-turn/actions/workflows/ci.yml/badge.svg)](https://github.com/revdfdev/signal-turn/actions/workflows/ci.yml)
 [![Release](https://github.com/revdfdev/signal-turn/actions/workflows/release.yml/badge.svg)](https://github.com/revdfdev/signal-turn/actions/workflows/release.yml)
@@ -70,8 +70,8 @@ kubectl create secret generic signal-turn-secret \
 kubectl apply -f k8s/stack.yaml
 ```
 
-### 3. Native Packages (`.deb`, `.exe`, `.tar.gz`)
-Download from [GitHub Releases](https://github.com/revdfdev/signal-turn/releases/latest) or build from source with `cargo run --release`.
+### 3. Native Packages (Linux `.deb` / `.tar.gz`, Windows `.exe` / `.zip`)
+Prebuilt `x86_64` binaries for **Linux** (`.deb`, `.tar.gz`) and **Windows** (`.exe`, `.zip`) are published on [GitHub Releases](https://github.com/revdfdev/signal-turn/releases/latest) (no macOS prebuilt binaries; build from source with `cargo run --release`).
 
 ---
 
@@ -99,6 +99,7 @@ Health check: `GET /healthz` → `200 ok`.
 - **Per-session TURN auth:** Optional `--register-token` for hosts; ephemeral HMAC-SHA1 `coturn` credentials (`{expiry}:{session_id}`) issued only after `join` succeeds.
 - **Backpressure & timeouts:** Slow-consumer WebSocket teardown on full outbound queues, `Ping`/`Pong` heartbeats, idle unregistered socket timeout, connection/session caps, `--allowed-origin`, and graceful `SIGTERM`/`SIGINT` shutdown.
 - **Container & `coturn` hardening:** Non-root container image, `--denied-peer-ip` SSRF blocks for private/loopback/metadata ranges, and `coturn` user/total quotas.
+- **Native PQC TLS 1.3 (`v0.2.1`):** Optional `--tls-cert` / `--tls-key` terminates `wss://` directly with hybrid `X25519MLKEM768` (classical fallback by default, or strict `--pqc-only`).
 
 ---
 
