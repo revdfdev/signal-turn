@@ -7,6 +7,8 @@
 
 [![CI](https://github.com/revdfdev/signal-turn/actions/workflows/ci.yml/badge.svg)](https://github.com/revdfdev/signal-turn/actions/workflows/ci.yml)
 [![Release](https://github.com/revdfdev/signal-turn/actions/workflows/release.yml/badge.svg)](https://github.com/revdfdev/signal-turn/actions/workflows/release.yml)
+[![crates.io](https://img.shields.io/crates/v/signal-turn.svg)](https://crates.io/crates/signal-turn)
+[![docs.rs](https://docs.rs/signal-turn/badge.svg)](https://docs.rs/signal-turn)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
 [Download `.deb` / `.exe` / `.tar.gz`](https://github.com/revdfdev/signal-turn/releases/latest) · [Docker Image](https://github.com/revdfdev/signal-turn/pkgs/container/signal-turn) · [Kubernetes Manifest](k8s/stack.yaml)
@@ -70,8 +72,8 @@ kubectl create secret generic signal-turn-secret \
 kubectl apply -f k8s/stack.yaml
 ```
 
-### 3. Native Packages (Linux `.deb` / `.tar.gz`, Windows `.exe` / `.zip`)
-Prebuilt `x86_64` binaries for **Linux** (`.deb`, `.tar.gz`) and **Windows** (`.exe`, `.zip`) are published on [GitHub Releases](https://github.com/revdfdev/signal-turn/releases/latest) (no macOS prebuilt binaries; build from source with `cargo run --release`).
+### 3. Native Packages & Cargo (`crates.io`)
+Install via Cargo (`cargo install signal-turn`), or download prebuilt `x86_64` binaries for **Linux** (`.deb`, `.tar.gz`) and **Windows** (`.exe`, `.zip`) from [GitHub Releases](https://github.com/revdfdev/signal-turn/releases/latest) (no macOS prebuilt binaries; build from source with `cargo run --release`).
 
 ### 4. Live Browser Demo (`examples/demo`)
 ```sh
