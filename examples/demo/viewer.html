@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>signal-turn — Viewer Demo</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; }
+    .row { display: flex; gap: .5rem; flex-wrap: wrap; margin: .75rem 0; }
+    input, button { padding: .5rem .75rem; font-size: 1rem; }
+    video { width: 100%; background: #111; border-radius: 6px; margin-top: .75rem; }
+    pre { background: #f4f4f6; padding: .75rem; border-radius: 6px; overflow: auto; }
+  </style>
+</head>
+<body>
+  <h1>signal-turn Viewer</h1>
+  <div class="row">
+    <input id="targetId" placeholder="Host Peer ID" />
+    <input id="code" placeholder="Pairing Code" />
+    <button id="joinBtn">Join</button>
+  </div>
+  <video id="remote" autoplay playsinline controls></video>
+  <pre id="log"></pre>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const log = (m) => { $("log").textContent += m + "\n"; };
+    const params = new URLSearchParams(location.search);
+    if (params.get("id")) $("targetId").value = params.get("id");
+    if (params.get("code")) $("code").value = params.get("code");
+
+    let ws, pc, sessionId;
+
+    function join() {
+      const proto = location.protocol === "https:" ? "wss:" : "ws:";
+      ws = new WebSocket(`${proto}//${location.host}/ws`);
+      ws.onopen = () => {
+        ws.send(JSON.stringify({
+          type: "join",
+          target_id: $("targetId").value.trim(),
+          code: $("code").value.trim()
+        }));
+      };
+      ws.onmessage = async (ev) => {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === "joined") {
+          sessionId = msg.session_id;
+          log(`Joined session ${sessionId}`);
+          pc = new RTCPeerConnection({ iceServers: msg.ice_servers });
+          pc.ontrack = (e) => { $("remote").srcObject = e.streams[0]; };
+          pc.onicecandidate = (e) => {
+            if (e.candidate) {
+              ws.send(JSON.stringify({ type: "signal", session_id: sessionId, payload: { candidate: e.candidate } }));
+            }
+          };
+        } else if (msg.type === "signal" && pc) {
+          if (msg.payload.sdp) {
+            await pc.setRemoteDescription(msg.payload.sdp);
+            if (msg.payload.sdp.type === "offer") {
+              const answer = await pc.createAnswer();
+              await pc.setLocalDescription(answer);
+              ws.send(JSON.stringify({ type: "signal", session_id: sessionId, payload: { sdp: pc.localDescription } }));
+            }
+          }
+          if (msg.payload.candidate) await pc.addIceCandidate(msg.payload.candidate);
+        } else if (msg.type === "peer_disconnected") {
+          log("Host disconnected");
+          pc?.close();
+        } else if (msg.type === "error") {
+          log(`Error (${msg.code}): ${msg.message}`);
+        }
+      };
+    }
+
+    $("joinBtn").onclick = join;
+    if (params.get("id") && params.get("code")) join();
+  </script>
+</body>
+</html>

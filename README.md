@@ -73,6 +73,12 @@ kubectl apply -f k8s/stack.yaml
 ### 3. Native Packages (Linux `.deb` / `.tar.gz`, Windows `.exe` / `.zip`)
 Prebuilt `x86_64` binaries for **Linux** (`.deb`, `.tar.gz`) and **Windows** (`.exe`, `.zip`) are published on [GitHub Releases](https://github.com/revdfdev/signal-turn/releases/latest) (no macOS prebuilt binaries; build from source with `cargo run --release`).
 
+### 4. Live Browser Demo (`examples/demo`)
+```sh
+cargo run -- --web-dir examples/demo
+# Open http://localhost:8080/host.html in one tab and follow the generated viewer URL
+```
+
 ---
 
 ## WebSocket Protocol (`/ws`)

@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>signal-turn — Host Demo</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; }
+    .row { display: flex; gap: .5rem; flex-wrap: wrap; margin: .75rem 0; }
+    input, button { padding: .5rem .75rem; font-size: 1rem; }
+    video { width: 100%; background: #111; border-radius: 6px; margin-top: .75rem; }
+    pre { background: #f4f4f6; padding: .75rem; border-radius: 6px; overflow: auto; }
+  </style>
+</head>
+<body>
+  <h1>signal-turn Host</h1>
+  <div class="row">
+    <input id="peerId" placeholder="Peer ID" />
+    <input id="code" placeholder="Pairing Code (6+ chars)" />
+    <input id="token" placeholder="Register Token (optional)" />
+  </div>
+  <div class="row">
+    <button id="shareScreen">Share Screen &amp; Register</button>
+    <button id="shareCam">Share Camera &amp; Register</button>
+    <button id="stopBtn" disabled>Stop</button>
+  </div>
+  <div id="shareLink"></div>
+  <video id="preview" autoplay muted playsinline></video>
+  <pre id="log"></pre>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const log = (m) => { $("log").textContent += m + "\n"; };
+    $("peerId").value = String(Math.floor(100000000 + Math.random() * 900000000));
+    $("code").value = String(Math.floor(100000 + Math.random() * 900000));
+
+    let ws, stream, pcs = new Map();
+
+    async function start(useScreen) {
+      stream = useScreen
+        ? await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
+        : await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      $("preview").srcObject = stream;
+      $("stopBtn").disabled = false;
+
+      const proto = location.protocol === "https:" ? "wss:" : "ws:";
+      ws = new WebSocket(`${proto}//${location.host}/ws`);
+      ws.onopen = () => {
+        ws.send(JSON.stringify({
+          type: "register",
+          peer_id: $("peerId").value.trim(),
+          code: $("code").value.trim(),
+          token: $("token").value.trim() || null
+        }));
+      };
+      ws.onmessage = async (ev) => {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === "registered") {
+          const url = `${location.origin}/viewer.html?id=${encodeURIComponent(msg.peer_id)}&code=${encodeURIComponent($("code").value.trim())}`;
+          $("shareLink").innerHTML = `Viewer URL: <a href="${url}" target="_blank">${url}</a>`;
+          log(`Registered as ${msg.peer_id}`);
+        } else if (msg.type === "viewer_joined") {
+          log(`Viewer joined session ${msg.session_id}`);
+          const pc = new RTCPeerConnection({ iceServers: msg.ice_servers });
+          pcs.set(msg.session_id, pc);
+          stream.getTracks().forEach((t) => pc.addTrack(t, stream));
+          pc.onicecandidate = (e) => {
+            if (e.candidate) {
+              ws.send(JSON.stringify({ type: "signal", session_id: msg.session_id, payload: { candidate: e.candidate } }));
+            }
+          };
+          const offer = await pc.createOffer();
+          await pc.setLocalDescription(offer);
+          ws.send(JSON.stringify({ type: "signal", session_id: msg.session_id, payload: { sdp: pc.localDescription } }));
+        } else if (msg.type === "signal") {
+          const pc = pcs.get(msg.session_id);
+          if (!pc) return;
+          if (msg.payload.sdp) await pc.setRemoteDescription(msg.payload.sdp);
+          if (msg.payload.candidate) await pc.addIceCandidate(msg.payload.candidate);
+        } else if (msg.type === "viewer_left") {
+          pcs.get(msg.session_id)?.close();
+          pcs.delete(msg.session_id);
+          log(`Viewer left ${msg.session_id}`);
+        } else if (msg.type === "error") {
+          log(`Error (${msg.code}): ${msg.message}`);
+        }
+      };
+    }
+
+    $("shareScreen").onclick = () => start(true);
+    $("shareCam").onclick = () => start(false);
+    $("stopBtn").onclick = () => {
+      pcs.forEach((pc) => pc.close());
+      pcs.clear();
+      stream?.getTracks().forEach((t) => t.stop());
+      ws?.close();
+      $("stopBtn").disabled = true;
+    };
+  </script>
+</body>
+</html>
