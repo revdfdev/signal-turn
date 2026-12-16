@@ -2,8 +2,8 @@
 
 # signal-turn
 
-**1 binary. ~5 MB RAM. Zero SFU bloat. Zero VPN.**  
-**Production WebRTC signaling + ephemeral `coturn` TURN auth, self-hosted in 30 seconds.**
+**Single-binary Rust WebSocket WebRTC signaling server + ephemeral `coturn` TURN credential issuer.**  
+*Early release (`v0.2`) — built for 1-to-1 WebRTC apps.*
 
 [![CI](https://github.com/revdfdev/signal-turn/actions/workflows/ci.yml/badge.svg)](https://github.com/revdfdev/signal-turn/actions/workflows/ci.yml)
 [![Release](https://github.com/revdfdev/signal-turn/actions/workflows/release.yml/badge.svg)](https://github.com/revdfdev/signal-turn/actions/workflows/release.yml)
@@ -15,30 +15,21 @@
 
 ---
 
-## The Problem
+## Why `signal-turn`?
 
-You are building a **remote desktop**, **IoT/robot camera feed**, **P2P file share**, or **browser support tool** with WebRTC. You only need two peers to find each other and punch through NAT.
+When you build a **remote desktop**, **IoT/robot camera feed**, **P2P file share**, or **browser support tool** with WebRTC, you only need two peers to find each other and punch through NAT.
 
-Instead, you get forced into two bad options:
-1. **Deploy a 50-container SFU** (LiveKit / Janus / Mediasoup) built for 100-person video calls, or
-2. **Pay per-GB cloud TURN bills** or hack together an insecure Node.js `ws` script with a hardcoded `coturn` password.
+Multi-party SFUs (LiveKit / Janus / Mediasoup) are built for multi-person video calls, while DIY Node.js `ws` scripts often leave `coturn` passwords static and lack rate limiting or heartbeats.
 
-**`signal-turn` is the missing 400-line Rust binary.**  
-It handles peer registration, constant-time code pairing, WebRTC SDP/ICE relay, and time-limited HMAC-SHA1 `coturn` credentials—so peers connect **direct P2P first** and fall back to **your own `coturn` relay** behind strict firewalls.
-
----
-
-## Why Teams Pick `signal-turn`
+**`signal-turn`** gives you peer registration, constant-time code pairing with brute-force lockouts, WebRTC SDP/ICE relay, and time-limited HMAC-SHA1 `coturn` credentials in one small Rust binary.
 
 | | `signal-turn` | DIY Node `ws` | LiveKit / Mediasoup | Tailscale / WireGuard |
 | :--- | :---: | :---: | :---: | :---: |
 | **Built for** | **1-to-1 P2P WebRTC** | Prototypes | Multi-party SFU | Mesh VPN |
 | **Viewer install** | **None (any browser)** | None | None | VPN client required |
 | **Ephemeral `coturn` auth** | **Built-in (HMAC-SHA1)** | Usually static | Built-in | DERP |
-| **Timing-safe code check** | **Built-in** | Rarely | Room JWTs | Tailnet ACLs |
-| **Idle RAM** | **~5 MB** | ~80–150 MB | ~250 MB–2 GB+ | Daemon per device |
-| **Install** | **`.deb` / `.exe` / Docker / k8s** | `node` + `npm` | Multi-service helm | OS package + login |
-| **License** | **Apache-2.0** | Varies | Apache-2.0 / ISC | Proprietary client |
+| **Rate limiting & lockouts** | **Built-in** | Manual | Room JWTs | Tailnet ACLs |
+| **License** | **Apache-2.0** | Varies | Apache-2.0 / ISC | Open-source / Commercial |
 
 ---
 
@@ -46,10 +37,10 @@ It handles peer registration, constant-time code pairing, WebRTC SDP/ICE relay, 
 
 ```mermaid
 flowchart LR
-  Host["Host Peer (Native / Browser)"] -- "1. register(id, code) over WSS" --> Sig["signal-turn (Rust)"]
+  Host["Host Peer (Native / Browser)"] -- "1. register(id, code, token) over WSS" --> Sig["signal-turn (Rust)"]
   Viewer["Viewer Browser"] -- "2. join(id, code) over WSS" --> Sig
-  Sig -- "3. Short-lived STUN/TURN creds + SDP/ICE" --> Host
-  Sig -- "3. Short-lived STUN/TURN creds + SDP/ICE" --> Viewer
+  Sig -- "3. Per-session STUN/TURN creds + SDP/ICE" --> Host
+  Sig -- "3. Per-session STUN/TURN creds + SDP/ICE" --> Viewer
   Host <-- "4. Direct P2P WebRTC (DTLS/SRTP)" --> Viewer
   Host -. "5. Fallback via coturn (strict NAT)" .-> Turn["coturn (STUN/TURN)"]
   Viewer -. "5. Fallback via coturn (strict NAT)" .-> Turn
@@ -57,101 +48,77 @@ flowchart LR
 
 ---
 
-## Deploy in 30 Seconds
+## Quick Start
 
-### 1. Docker Compose (Full `signal-turn` + `coturn` Stack)
+### 1. Docker Compose (`signal-turn` + `coturn`)
 ```sh
 git clone https://github.com/revdfdev/signal-turn.git && cd signal-turn
 export SIGNAL_TURN_SECRET="$(openssl rand -hex 32)"
+export SIGNAL_REGISTER_TOKEN="$(openssl rand -hex 16)"
 export PUBLIC_HOST="turn.yourdomain.com"
 export EXTERNAL_IP="YOUR_SERVER_PUBLIC_IP"
 docker compose up -d
 ```
 
-### 2. Docker (Signaling Container Only)
-```sh
-docker run -d --name signal-turn -p 8080:8080 \
-  -e SIGNAL_STUN_URL=stun:stun.yourdomain.com:3478 \
-  -e SIGNAL_TURN_URL=turn:turn.yourdomain.com:3478?transport=udp \
-  -e SIGNAL_TURN_SECRET="your-32-byte-secret" \
-  ghcr.io/revdfdev/signal-turn:latest
-```
-
-### 3. Kubernetes (`signal-turn` + `coturn`)
+### 2. Kubernetes (`signal-turn` + `coturn`)
 ```sh
 kubectl create secret generic signal-turn-secret \
-  --from-literal=secret="$(openssl rand -hex 32)"
+  --from-literal=secret="$(openssl rand -hex 32)" \
+  --from-literal=register-token="$(openssl rand -hex 16)"
 
 # Edit EXTERNAL_IP and hostnames in k8s/stack.yaml, then:
 kubectl apply -f k8s/stack.yaml
 ```
 
-### 4. Native Packages (`.deb`, `.exe`, `.tar.gz`)
-Grab the latest artifact from [GitHub Releases](https://github.com/revdfdev/signal-turn/releases/latest):
-
-- **Ubuntu / Debian (`.deb`):**
-  ```sh
-  sudo dpkg -i signal-turn_*_amd64.deb
-  signal-turn --bind 0.0.0.0 --port 8080
-  ```
-- **Windows (`.exe`):**
-  ```powershell
-  .\signal-turn-v0.1.0-x86_64-pc-windows-msvc.exe --bind 0.0.0.0 --port 8080
-  ```
-- **Linux / macOS (`.tar.gz`):**
-  ```sh
-  tar -xzf signal-turn-*.tar.gz
-  ./signal-turn --bind 0.0.0.0 --port 8080
-  ```
+### 3. Native Packages (`.deb`, `.exe`, `.tar.gz`)
+Download from [GitHub Releases](https://github.com/revdfdev/signal-turn/releases/latest) or build from source with `cargo run --release`.
 
 ---
 
-## Drop-In Browser Example (20 Lines)
-
-Connect any browser `RTCPeerConnection` to `wss://your-domain/ws`:
-
-```js
-const ws = new WebSocket("wss://your-domain/ws");
-ws.onopen = () => ws.send(JSON.stringify({ type: "join", target_id: "123456789", code: "654321" }));
-
-ws.onmessage = async ({ data }) => {
-  const msg = JSON.parse(data);
-  if (msg.type === "joined") {
-    const pc = new RTCPeerConnection({ iceServers: msg.ice_servers });
-    pc.onicecandidate = (e) => e.candidate && ws.send(JSON.stringify({
-      type: "signal", session_id: msg.session_id, payload: { type: "candidate", candidate: e.candidate }
-    }));
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-    ws.send(JSON.stringify({
-      type: "signal", session_id: msg.session_id, payload: { type: "sdp", sdp: pc.localDescription }
-    }));
-  }
-};
-```
-
-Pass `--web-dir ./public` to serve your static frontend directly from `signal-turn` on `/`.
-
----
-
-## WebSocket Protocol (`/ws`) & Configuration
+## WebSocket Protocol (`/ws`)
 
 | Direction | `type` | JSON |
 | :--- | :--- | :--- |
-| Host → Server | `register` | `{"type":"register","peer_id":"123456789","code":"654321"}` |
-| Server → Host | `registered` | `{"type":"registered","peer_id":"123456789","ice_servers":[...]}` |
+| Host → Server | `register` | `{"type":"register","peer_id":"123456789","code":"654321","token":"..."}` |
+| Server → Host | `registered` | `{"type":"registered","peer_id":"123456789"}` |
 | Viewer → Server | `join` | `{"type":"join","target_id":"123456789","code":"654321"}` |
 | Server → Viewer | `joined` | `{"type":"joined","session_id":"...","ice_servers":[...]}` |
-| Server → Host | `viewer_joined` | `{"type":"viewer_joined","session_id":"..."}` |
+| Server → Host | `viewer_joined` | `{"type":"viewer_joined","session_id":"...","ice_servers":[...]}` |
 | Peer ↔ Peer | `signal` | `{"type":"signal","session_id":"...","payload":{...}}` |
 | Server → Peer | `viewer_left` / `peer_disconnected` | `{"type":"...","session_id":"..."}` |
 
-**Flags / Env Vars:** `--bind` (`0.0.0.0`), `--port` (`8080`), `--stun-url` (`SIGNAL_STUN_URL`), `--turn-url` (`SIGNAL_TURN_URL`), `--turn-secret` (`SIGNAL_TURN_SECRET`), `--turn-ttl-secs` (`SIGNAL_TURN_TTL_SECS`, default `3600`), `--web-dir` (`SIGNAL_WEB_DIR`). Health check: `GET /healthz` → `200 ok`.
+Health check: `GET /healthz` → `200 ok`.
+
+---
+
+## CLI Flags & Environment Variables
+
+| Flag | Env Var | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--bind` | — | `0.0.0.0` | Listen IP |
+| `--port` | — | `8080` | Listen port |
+| `--stun-url` | `SIGNAL_STUN_URL` | `stun:stun.l.google.com:19302` | STUN URL (repeatable) |
+| `--turn-url` | `SIGNAL_TURN_URL` | — | TURN/TURNS URL (repeatable) |
+| `--turn-secret` | `SIGNAL_TURN_SECRET` | — | Shared `coturn` static-auth-secret |
+| `--turn-ttl-secs` | `SIGNAL_TURN_TTL_SECS` | `3600` | Ephemeral TURN credential TTL |
+| `--web-dir` | `SIGNAL_WEB_DIR` | — | Optional static frontend directory |
+| `--register-token` | `SIGNAL_REGISTER_TOKEN` | — | Optional shared secret required on `register` |
+| `--min-code-len` | `SIGNAL_MIN_CODE_LEN` | `6` | Minimum pairing code length |
+| `--trust-proxy` | `SIGNAL_TRUST_PROXY` | `false` | Trust `X-Forwarded-For` for client IP |
+| `--allowed-origin` | `SIGNAL_ALLOWED_ORIGIN` | — | Allowed `Origin` headers for `/ws` (repeatable) |
+| `--max-connections` | `SIGNAL_MAX_CONNECTIONS` | `4096` | Global WebSocket connection cap |
+| `--max-conns-per-ip` | `SIGNAL_MAX_CONNS_PER_IP` | `64` | Per-IP WebSocket connection cap |
+| `--max-sessions-per-host` | `SIGNAL_MAX_SESSIONS_PER_HOST` | `16` | Max active sessions per host |
+| `--max-sessions-per-viewer` | `SIGNAL_MAX_SESSIONS_PER_VIEWER` | `16` | Max active sessions per viewer |
+| `--join-max-failures-per-target` | `SIGNAL_JOIN_MAX_FAILURES_PER_TARGET` | `5` | Failed joins/min before locking target |
+| `--join-lockout-secs` | `SIGNAL_JOIN_LOCKOUT_SECS` | `60` | Lockout duration in seconds |
+| `--join-max-failures-per-ip` | `SIGNAL_JOIN_MAX_FAILURES_PER_IP` | `20` | Failed joins/min before locking IP |
+| `--ping-interval-secs` | `SIGNAL_PING_INTERVAL_SECS` | `20` | WebSocket Ping interval |
+| `--unregistered-timeout-secs` | `SIGNAL_UNREGISTERED_TIMEOUT_SECS` | `30` | Timeout for idle unregistered sockets |
 
 ---
 
 ## License & Author
 
-Licensed under **Apache-2.0** ([LICENSE](LICENSE) · [NOTICE](NOTICE)). Free for commercial, proprietary, and open-source products.
-
+Licensed under **Apache-2.0** ([LICENSE](LICENSE) · [NOTICE](NOTICE)).  
 Built by **Rehan Kodekar** ([@revdfdev](https://github.com/revdfdev) · mkodekar@zoho.com).

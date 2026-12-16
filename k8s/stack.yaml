@@ -22,12 +22,27 @@ spec:
           image: coturn/coturn:4.6.2
           args:
             - "--listening-port=3478"
+            # To enable TURNS on port 443, mount a TLS secret and uncomment:
+            # - "--tls-listening-port=443"
+            # - "--cert=/etc/coturn/certs/tls.crt"
+            # - "--pkey=/etc/coturn/certs/tls.key"
             - "--min-port=49152"
             - "--max-port=49252"
             - "--realm=example.com"
             - "--use-auth-secret"
             - "--static-auth-secret=$(TURN_SECRET)"
             - "--external-ip=YOUR_PUBLIC_IP"
+            - "--total-quota=200"
+            - "--user-quota=10"
+            - "--denied-peer-ip=10.0.0.0-10.255.255.255"
+            - "--denied-peer-ip=172.16.0.0-172.31.255.255"
+            - "--denied-peer-ip=192.168.0.0-192.168.255.255"
+            - "--denied-peer-ip=127.0.0.0-127.255.255.255"
+            - "--denied-peer-ip=169.254.0.0-169.254.255.255"
+            - "--denied-peer-ip=100.64.0.0-100.127.255.255"
+            - "--denied-peer-ip=::1"
+            - "--denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"
+            - "--denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff"
             - "--no-cli"
             - "--no-multicast-peers"
           env:
@@ -72,12 +87,18 @@ spec:
             - name: SIGNAL_STUN_URL
               value: "stun:stun.example.com:3478"
             - name: SIGNAL_TURN_URL
-              value: "turn:turn.example.com:3478?transport=udp"
+              value: "turn:turn.example.com:3478?transport=tcp"
             - name: SIGNAL_TURN_SECRET
               valueFrom:
                 secretKeyRef:
                   name: signal-turn-secret
                   key: secret
+            - name: SIGNAL_REGISTER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: signal-turn-secret
+                  key: register-token
+                  optional: true
           ports:
             - containerPort: 8080
           readinessProbe:
