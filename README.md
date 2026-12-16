@@ -91,6 +91,17 @@ Health check: `GET /healthz` → `200 ok`.
 
 ---
 
+## Security & Hardening (`v0.2.0`)
+
+`v0.2.0` addresses the security and reliability findings from the `v0.1.0` audit (full breakdown in [docs/v0.2-security-findings.md](docs/v0.2-security-findings.md)):
+
+- **Brute-force & enumeration defense:** Constant-time code checks, unified `auth_failed` responses for offline/wrong-code peers, per-IP and per-target lockouts, `--min-code-len`, and opt-in `--trust-proxy`.
+- **Per-session TURN auth:** Optional `--register-token` for hosts; ephemeral HMAC-SHA1 `coturn` credentials (`{expiry}:{session_id}`) issued only after `join` succeeds.
+- **Backpressure & timeouts:** Slow-consumer WebSocket teardown on full outbound queues, `Ping`/`Pong` heartbeats, idle unregistered socket timeout, connection/session caps, `--allowed-origin`, and graceful `SIGTERM`/`SIGINT` shutdown.
+- **Container & `coturn` hardening:** Non-root container image, `--denied-peer-ip` SSRF blocks for private/loopback/metadata ranges, and `coturn` user/total quotas.
+
+---
+
 ## CLI Flags & Environment Variables
 
 | Flag | Env Var | Default | Description |
