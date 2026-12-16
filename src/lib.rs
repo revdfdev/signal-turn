@@ -26,6 +26,7 @@ use tokio::sync::{mpsc, watch};
 use tower_http::services::ServeDir;
 use tracing::{debug, warn};
 
+pub mod tls;
 pub mod turn;
 
 const MAX_WS_MSG_BYTES: usize = 64 * 1024;

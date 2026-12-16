@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use clap::Parser;
-use signal_turn::{build_router_with_shutdown, SignalConfig};
+use signal_turn::{build_router_with_shutdown, tls, SignalConfig};
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -60,6 +60,12 @@ struct Args {
     ping_interval_secs: u64,
     #[arg(long, env = "SIGNAL_UNREGISTERED_TIMEOUT_SECS", default_value_t = 30)]
     unregistered_timeout_secs: u64,
+    #[arg(long, env = "SIGNAL_TLS_CERT")]
+    tls_cert: Option<PathBuf>,
+    #[arg(long, env = "SIGNAL_TLS_KEY")]
+    tls_key: Option<PathBuf>,
+    #[arg(long, env = "SIGNAL_PQC_ONLY", default_value_t = false)]
+    pqc_only: bool,
 }
 
 #[tokio::main]
@@ -78,6 +84,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !args.turn_url.is_empty() && args.turn_secret.as_deref().is_none_or(str::is_empty) {
         warn!("TURN URL is configured without --turn-secret; TURN servers will be omitted from ICE config");
     }
+
+    let tls_config = match (&args.tls_cert, &args.tls_key) {
+        (Some(cert), Some(key)) => Some(tls::load_server_config(cert, key, args.pqc_only)?),
+        (None, None) => {
+            if args.pqc_only {
+                return Err("--pqc-only requires --tls-cert and --tls-key".into());
+            }
+            None
+        }
+        _ => {
+            return Err("both --tls-cert and --tls-key must be provided together".into());
+        }
+    };
 
     let config = Arc::new(SignalConfig {
         stun_urls: args.stun_url,
@@ -101,18 +120,32 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
-    let app = build_router_with_shutdown(config, shutdown_rx);
+    let app = build_router_with_shutdown(config, shutdown_rx.clone());
 
     let addr = SocketAddr::new(args.bind, args.port);
     let listener = TcpListener::bind(addr).await?;
-    info!("signal-turn listening on {}", addr);
 
-    axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .with_graceful_shutdown(shutdown_signal(shutdown_tx))
-    .await?;
+    if let Some(tls_cfg) = tls_config {
+        info!(
+            "signal-turn listening on {} (TLS 1.3 PQC X25519MLKEM768{})",
+            addr,
+            if args.pqc_only {
+                " strict"
+            } else {
+                " + fallback"
+            }
+        );
+        tokio::spawn(shutdown_signal(shutdown_tx));
+        tls::serve_tls(listener, app, tls_cfg, shutdown_rx).await;
+    } else {
+        info!("signal-turn listening on {}", addr);
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .with_graceful_shutdown(shutdown_signal(shutdown_tx))
+        .await?;
+    }
 
     Ok(())
 }

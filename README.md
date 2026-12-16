@@ -126,6 +126,9 @@ Health check: `GET /healthz` → `200 ok`.
 | `--join-max-failures-per-ip` | `SIGNAL_JOIN_MAX_FAILURES_PER_IP` | `20` | Failed joins/min before locking IP |
 | `--ping-interval-secs` | `SIGNAL_PING_INTERVAL_SECS` | `20` | WebSocket Ping interval |
 | `--unregistered-timeout-secs` | `SIGNAL_UNREGISTERED_TIMEOUT_SECS` | `30` | Timeout for idle unregistered sockets |
+| `--tls-cert` | `SIGNAL_TLS_CERT` | — | Optional PEM certificate chain for native TLS 1.3 (`wss://`) |
+| `--tls-key` | `SIGNAL_TLS_KEY` | — | Optional PEM private key for native TLS 1.3 (`wss://`) |
+| `--pqc-only` | `SIGNAL_PQC_ONLY` | `false` | Require `X25519MLKEM768` (reject non-PQC TLS clients) |
 
 ---
 

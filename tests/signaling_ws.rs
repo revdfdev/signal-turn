@@ -505,3 +505,257 @@ async fn concurrent_join_respects_max_sessions_per_host() {
     assert_eq!(joined, 1, "expected 1 Joined, got {results:?}");
     assert_eq!(busy, 1, "expected 1 host_busy, got {results:?}");
 }
+
+async fn spawn_tls_test_server(
+    pqc_only: bool,
+) -> (SocketAddr, rustls::RootCertStore, watch::Sender<bool>) {
+    let certified = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+    let cert_der = rustls::pki_types::CertificateDer::from(certified.cert.der().to_vec());
+    let key_der = rustls::pki_types::PrivateKeyDer::Pkcs8(
+        rustls::pki_types::PrivatePkcs8KeyDer::from(certified.key_pair.serialize_der()),
+    );
+
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(cert_der.clone()).unwrap();
+
+    let tls_cfg =
+        signal_turn::tls::build_server_config_from_der(vec![cert_der], key_der, pqc_only).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (tx, rx) = watch::channel(false);
+    let router = build_router_with_shutdown(Arc::new(SignalConfig::default()), rx.clone());
+    tokio::spawn(async move {
+        signal_turn::tls::serve_tls(listener, router, tls_cfg, rx).await;
+    });
+    (addr, roots, tx)
+}
+
+fn client_tls_connector(roots: rustls::RootCertStore, pqc: bool) -> tokio_rustls::TlsConnector {
+    let mut provider = rustls_post_quantum::provider();
+    if !pqc {
+        provider
+            .kx_groups
+            .retain(|g| g.name() == rustls::NamedGroup::X25519);
+    }
+    let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    tokio_rustls::TlsConnector::from(Arc::new(cfg))
+}
+
+#[tokio::test]
+async fn tls_prefers_pqc_x25519mlkem768_with_classical_fallback() {
+    let (addr, roots, _sd) = spawn_tls_test_server(false).await;
+    let server_name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+
+    // PQC-capable client negotiates TLS 1.3 + X25519MLKEM768 and completes wss:// Register
+    let pqc_tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let pqc_tls = client_tls_connector(roots.clone(), true)
+        .connect(server_name.clone(), pqc_tcp)
+        .await
+        .unwrap();
+    let (_, conn) = pqc_tls.get_ref();
+    assert_eq!(
+        conn.protocol_version(),
+        Some(rustls::ProtocolVersion::TLSv1_3)
+    );
+    assert_eq!(
+        conn.negotiated_key_exchange_group().map(|g| g.name()),
+        Some(rustls::NamedGroup::X25519MLKEM768)
+    );
+
+    let (ws, _) = tokio_tungstenite::client_async("wss://localhost/ws", pqc_tls)
+        .await
+        .unwrap();
+    let (mut ws_tx, mut ws_rx) = ws.split();
+    ws_tx
+        .send(Message::Text(
+            serde_json::to_string(&ClientMsg::Register {
+                peer_id: "pqc-host-1".into(),
+                code: "secret99".into(),
+                token: None,
+            })
+            .unwrap(),
+        ))
+        .await
+        .unwrap();
+    while let Some(Ok(msg)) = ws_rx.next().await {
+        if let Message::Text(txt) = msg {
+            let parsed: ServerMsg = serde_json::from_str(&txt).unwrap();
+            assert!(matches!(parsed, ServerMsg::Registered { .. }));
+            break;
+        }
+    }
+
+    // Classical-only client falls back to X25519 when pqc_only is false
+    let classic_tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let classic_tls = client_tls_connector(roots, false)
+        .connect(server_name, classic_tcp)
+        .await
+        .expect("classical fallback should succeed");
+    assert_eq!(
+        classic_tls
+            .get_ref()
+            .1
+            .negotiated_key_exchange_group()
+            .map(|g| g.name()),
+        Some(rustls::NamedGroup::X25519)
+    );
+}
+
+#[tokio::test]
+async fn tls_pqc_only_rejects_classical_client() {
+    let (addr, roots, _sd) = spawn_tls_test_server(true).await;
+    let server_name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+
+    let classic_tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let res = client_tls_connector(roots.clone(), false)
+        .connect(server_name.clone(), classic_tcp)
+        .await;
+    assert!(res.is_err(), "pqc_only must reject classical-only client");
+
+    let pqc_tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let pqc_tls = client_tls_connector(roots, true)
+        .connect(server_name, pqc_tcp)
+        .await
+        .expect("pqc_only must accept X25519MLKEM768 client");
+    assert_eq!(
+        pqc_tls
+            .get_ref()
+            .1
+            .negotiated_key_exchange_group()
+            .map(|g| g.name()),
+        Some(rustls::NamedGroup::X25519MLKEM768)
+    );
+}
+
+async fn spawn_tls_test_server(
+    pqc_only: bool,
+) -> (
+    SocketAddr,
+    rustls::RootCertStore,
+    watch::Sender<bool>,
+) {
+    let certified = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+    let cert_der = rustls::pki_types::CertificateDer::from(certified.cert.der().to_vec());
+    let key_der = rustls::pki_types::PrivateKeyDer::Pkcs8(
+        rustls::pki_types::PrivatePkcs8KeyDer::from(certified.key_pair.serialize_der()),
+    );
+
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(cert_der.clone()).unwrap();
+
+    let tls_cfg =
+        signal_turn::tls::build_server_config_from_der(vec![cert_der], key_der, pqc_only).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (tx, rx) = watch::channel(false);
+    let router = build_router_with_shutdown(Arc::new(SignalConfig::default()), rx.clone());
+    tokio::spawn(async move {
+        signal_turn::tls::serve_tls(listener, router, tls_cfg, rx).await;
+    });
+    (addr, roots, tx)
+}
+
+fn client_tls_connector(
+    roots: rustls::RootCertStore,
+    pqc: bool,
+) -> tokio_rustls::TlsConnector {
+    let mut provider = rustls_post_quantum::provider();
+    if !pqc {
+        provider
+            .kx_groups
+            .retain(|g| g.name() == rustls::NamedGroup::X25519);
+    }
+    let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    tokio_rustls::TlsConnector::from(Arc::new(cfg))
+}
+
+#[tokio::test]
+async fn tls_prefers_pqc_x25519mlkem768_with_classical_fallback() {
+    let (addr, roots, _sd) = spawn_tls_test_server(false).await;
+    let server_name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+
+    // PQC-capable client negotiates TLS 1.3 + X25519MLKEM768 and completes wss:// Register
+    let pqc_tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let pqc_tls = client_tls_connector(roots.clone(), true)
+        .connect(server_name.clone(), pqc_tcp)
+        .await
+        .unwrap();
+    let (_, conn) = pqc_tls.get_ref();
+    assert_eq!(conn.protocol_version(), Some(rustls::ProtocolVersion::TLSv1_3));
+    assert_eq!(
+        conn.negotiated_key_exchange_group().map(|g| g.name()),
+        Some(rustls::NamedGroup::X25519MLKEM768)
+    );
+
+    let (ws, _) = tokio_tungstenite::client_async("wss://localhost/ws", pqc_tls)
+        .await
+        .unwrap();
+    let (mut ws_tx, mut ws_rx) = ws.split();
+    ws_tx
+        .send(Message::Text(
+            serde_json::to_string(&ClientMsg::Register {
+                peer_id: "pqc-host-1".into(),
+                code: "secret99".into(),
+                token: None,
+            })
+            .unwrap(),
+        ))
+        .await
+        .unwrap();
+    while let Some(Ok(msg)) = ws_rx.next().await {
+        if let Message::Text(txt) = msg {
+            let parsed: ServerMsg = serde_json::from_str(&txt).unwrap();
+            assert!(matches!(parsed, ServerMsg::Registered { .. }));
+            break;
+        }
+    }
+
+    // Classical-only client falls back to X25519 when pqc_only is false
+    let classic_tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let classic_tls = client_tls_connector(roots, false)
+        .connect(server_name, classic_tcp)
+        .await
+        .expect("classical fallback should succeed");
+    assert_eq!(
+        classic_tls
+            .get_ref()
+            .1
+            .negotiated_key_exchange_group()
+            .map(|g| g.name()),
+        Some(rustls::NamedGroup::X25519)
+    );
+}
+
+#[tokio::test]
+async fn tls_pqc_only_rejects_classical_client() {
+    let (addr, roots, _sd) = spawn_tls_test_server(true).await;
+    let server_name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+
+    let classic_tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let res = client_tls_connector(roots.clone(), false)
+        .connect(server_name.clone(), classic_tcp)
+        .await;
+    assert!(res.is_err(), "pqc_only must reject classical-only client");
+
+    let pqc_tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let pqc_tls = client_tls_connector(roots, true)
+        .connect(server_name, pqc_tcp)
+        .await
+        .expect("pqc_only must accept X25519MLKEM768 client");
+    assert_eq!(
+        pqc_tls
+            .get_ref()
+            .1
+            .negotiated_key_exchange_group()
+            .map(|g| g.name()),
+        Some(rustls::NamedGroup::X25519MLKEM768)
+    );
+}
