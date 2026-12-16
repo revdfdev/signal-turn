@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1 (2026-12-16)
+
+### Security & TLS
+- Added native TLS 1.3 (`wss://` / `https://`) support via `rustls` + `rustls-post-quantum`, preferring hybrid post-quantum `X25519MLKEM768` with classical fallback by default.
+- Added `--tls-cert` (`SIGNAL_TLS_CERT`), `--tls-key` (`SIGNAL_TLS_KEY`), and `--pqc-only` (`SIGNAL_PQC_ONLY`) flags to enforce strict `X25519MLKEM768` when needed.
+- Installed `cmake` in the Docker builder stage for `aws-lc-sys`.
+
 ## 0.2.0 (2026-12-16)
 
 ### Breaking Changes
